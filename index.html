@@ -41,8 +41,9 @@
             overflow-x: hidden;
         }
 
-        /* ป้องกันไม่ให้เลื่อนหน้าจอข้างหลังเมื่อเปิดหน้าต่างแจ้งเตือน */
+        /* ป้องกันไม่ให้เลื่อนหน้าจอข้างหลังเมื่อเปิดหน้าต่างแจ้งเตือน หรือเปิดหน้าล็อกอิน */
         body.swal2-shown,
+        body:has(#login-screen[style*="display: flex"]),
         body:has(#booking-modal[style*="display: flex"]) {
             overflow: hidden !important;
         }
@@ -114,6 +115,9 @@
         .nav-menu {
             list-style: none;
             padding: 0 15px;
+            display: flex;
+            flex-direction: column;
+            flex: 1;
         }
 
         .nav-item {
@@ -1691,6 +1695,11 @@
             font-family: 'Kanit', sans-serif;
         }
 
+        /* ✅ ดัน SweetAlert ให้แสดงข้างหน้าหน้าจอล็อกอินเสมอ */
+        .swal2-container {
+            z-index: 9999999 !important;
+        }
+
         .login-glow-node-1 {
             position: absolute;
             width: 450px;
@@ -1897,7 +1906,7 @@
 
 <body>
     <!-- Premium Login Screen -->
-    <div id="login-screen" class="login-screen-overlay" style="display: none;">
+    <div id="login-screen" class="login-screen-overlay" style="display: flex;">
         <div class="login-glow-node-1"></div>
         <div class="login-glow-node-2"></div>
         <div class="login-card">
@@ -1922,7 +1931,7 @@
 
                 <div>
                     <label class="login-input-label" for="login-pin">รหัสผ่านความปลอดภัย (PIN)</label>
-                    <input type="password" id="login-pin" class="login-pin-input" placeholder="••••" maxlength="30">
+                    <input type="password" id="login-pin" class="login-pin-input" placeholder="••••" maxlength="30" onkeydown="if(event.key === 'Enter') submitLogin()">
                 </div>
 
                 <button onclick="submitLogin()" class="login-submit-btn">
@@ -2173,6 +2182,12 @@
                     <a href="javascript:void(0)" class="nav-link" id="nav-settings"
                         onclick="showSection('settings', event)">
                         ⚙️ ตั้งค่าระบบ
+                    </a>
+                </li>
+                <li class="nav-item" style="margin-top: auto; margin-bottom: 10px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 15px;">
+                    <a href="javascript:void(0)" class="nav-link" id="nav-logout"
+                        onclick="handleLogout()" style="color: #f87171;">
+                        🚪 ออกจากระบบ
                     </a>
                 </li>
             </ul>
@@ -2765,6 +2780,198 @@
     </div>
 
     <script>
+        // Setup Login logo from sidebar on load
+        window.addEventListener('load', () => {
+            const logoImg = document.querySelector('.logo img');
+            const loginLogo = document.getElementById('login-logo-img');
+            if (logoImg && loginLogo) {
+                loginLogo.src = logoImg.src;
+            }
+            checkLoginSession();
+        });
+
+        function checkLoginSession() {
+            const role = localStorage.getItem('userRole');
+            const branch = localStorage.getItem('userBranch');
+
+            if (role && branch) {
+                // User is already logged in
+                document.getElementById('login-screen').style.display = 'none';
+                
+                // Configure branch (สลับสาขาเริ่มต้นและเซ็ต UI ปุ่ม/ธีมให้ตรงกัน)
+                const defaultStation = (branch === 'admin') ? (localStorage.getItem('lastStation') || 'hatyai') : branch;
+                switchStation(defaultStation, false);
+                
+                // Toggle switcher visibility based on role (แสดงให้ทุกบทบาทเห็นเพื่อสลับสาขาได้)
+                const toggleContainer = document.querySelector('.station-toggle');
+                if (toggleContainer) {
+                    toggleContainer.style.display = 'flex';
+                }
+
+                updateUserBadge(role, branch);
+                loadFleetData();
+            } else {
+                // Not logged in: show login screen
+                document.getElementById('login-screen').style.display = 'flex';
+                // Stop page-loader immediately
+                const pageLoader = document.getElementById('page-loader');
+                if (pageLoader) {
+                    pageLoader.style.opacity = '0';
+                    setTimeout(() => pageLoader.style.display = 'none', 300);
+                }
+            }
+        }
+
+        function submitLogin() {
+            const role = document.getElementById('login-role').value;
+            const pin = document.getElementById('login-pin').value.trim();
+
+            if (!pin) {
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'กรุณากรอกรหัสผ่าน',
+                    text: 'โปรดระบุรหัส PIN ของสาขาหรือตำแหน่งของคุณ',
+                    confirmButtonColor: '#fbbf24'
+                });
+                return;
+            }
+
+            // ✅ แสดง SweetAlert โหลดดิ่งทันทีที่กดปุ่มเพื่อให้ผู้ใช้รู้ว่ากำลังตรวจสอบข้อมูล
+            Swal.fire({
+                title: 'กำลังตรวจสอบข้อมูล...',
+                text: 'กรุณารอสักครู่ระบบกำลังยืนยันตัวตนของคุณ',
+                allowOutsideClick: false,
+                showConfirmButton: false,
+                didOpen: () => {
+                    Swal.showLoading();
+                }
+            });
+
+            google.script.run
+                .withSuccessHandler(res => {
+                    Swal.close(); // ปิดตัวโหลดข้อมูลทันที
+                    if (res.success) {
+                        localStorage.setItem('userRole', res.role);
+                        localStorage.setItem('userBranch', res.branch);
+                        
+                        // Smooth hide login
+                        const loginScreen = document.getElementById('login-screen');
+                        loginScreen.style.opacity = '0';
+                        setTimeout(() => {
+                            loginScreen.style.display = 'none';
+                            loginScreen.style.opacity = '1';
+                        }, 300);
+
+                        // ✅ ใช้ Toast แทน SweetAlert บล็อกหน้าจอ เพื่อลดความล่าช้าและรวดเร็ว Snappy ยิ่งขึ้น
+                        showToast(`เข้าสู่ระบบสำเร็จ: ยินดีต้อนรับสาขา ${res.role === 'admin' ? 'ผู้ดูแลระบบ' : (res.role === 'hatyai' ? 'หาดใหญ่' : 'ภูเก็ต')}`, 'success');
+
+                        // Set default station/branch (สลับสาขาเริ่มต้นและเซ็ต UI ปุ่ม/ธีม/ผู้ลงนาม ให้ตรงกัน)
+                        const defaultStation = (res.branch === 'admin') ? 'hatyai' : res.branch;
+                        switchStation(defaultStation, false);
+
+                        // Toggle switcher visibility based on role (แสดงให้ทุกบทบาทเห็นเพื่อสลับสาขาได้)
+                        const toggleContainer = document.querySelector('.station-toggle');
+                        if (toggleContainer) {
+                            toggleContainer.style.display = 'flex';
+                        }
+
+                        updateUserBadge(res.role, res.branch);
+                        loadFleetData();
+                    } else {
+                        Swal.fire({
+                            icon: 'error',
+                            title: 'เข้าสู่ระบบไม่สำเร็จ',
+                            text: res.error || 'รหัสผ่าน PIN ไม่ถูกต้อง',
+                            confirmButtonColor: '#ef4444'
+                        });
+                    }
+                })
+                .withFailureHandler(err => {
+                    Swal.close(); // ปิดตัวโหลดข้อมูลทันที
+                    Swal.fire({
+                        icon: 'error',
+                        title: 'เกิดข้อผิดพลาดในการตรวจสอบ',
+                        text: err.toString(),
+                        confirmButtonColor: '#ef4444'
+                    });
+                })
+                .verifyLoginPin(role, pin);
+        }
+
+        function handleLogout() {
+            Swal.fire({
+                title: 'ยืนยันการออกจากระบบ?',
+                text: 'คุณต้องการออกจากระบบจัดการผังที่นั่งใช่หรือไม่',
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonColor: '#fbbf24',
+                cancelButtonColor: '#64748b',
+                confirmButtonText: 'ใช่, ออกจากระบบ',
+                cancelButtonText: 'ยกเลิก'
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    // 1. ล้างค่าสิทธิ์การเข้าใช้งานในระบบเครื่อง
+                    localStorage.removeItem('userRole');
+                    localStorage.removeItem('userBranch');
+                    localStorage.removeItem('lastStation');
+
+                    // 2. แสดงหน้าจอล็อกอินและรีเซ็ตค่าเป็นหน้าแรกสุด
+                    const loginScreen = document.getElementById('login-screen');
+                    if (loginScreen) {
+                        loginScreen.style.opacity = '1';
+                        loginScreen.style.display = 'flex';
+                    }
+
+                    // 3. ซ่อนโหลดเดอร์ระว่างการสลับหน้าล็อกอิน
+                    const pageLoader = document.getElementById('page-loader');
+                    if (pageLoader) {
+                        pageLoader.style.display = 'none';
+                        pageLoader.style.opacity = '0';
+                    }
+
+                    // 4. ล้างรหัส PIN เก่าในช่องกรอก
+                    const pinInp = document.getElementById('login-pin');
+                    if (pinInp) pinInp.value = '';
+
+                    showToast('ออกจากระบบสำเร็จแล้ว', 'success');
+                }
+            });
+        }
+
+        function updateUserBadge(role, branch) {
+            let badgeEl = document.getElementById('user-profile-badge');
+            if (!badgeEl) {
+                // Let's create one dynamically in the sidebar below the logo
+                const logoContainer = document.querySelector('.sidebar .logo');
+                if (logoContainer) {
+                    badgeEl = document.createElement('div');
+                    badgeEl.id = 'user-profile-badge';
+                    badgeEl.style.width = '90%';
+                    badgeEl.style.padding = '8px 12px';
+                    badgeEl.style.borderRadius = '12px';
+                    badgeEl.style.background = 'rgba(255, 255, 255, 0.1)';
+                    badgeEl.style.border = '1px solid rgba(255, 255, 255, 0.15)';
+                    badgeEl.style.color = '#fff';
+                    badgeEl.style.fontSize = '13px';
+                    badgeEl.style.fontWeight = '600';
+                    badgeEl.style.display = 'flex';
+                    badgeEl.style.flexDirection = 'column';
+                    badgeEl.style.gap = '4px';
+                    badgeEl.style.alignItems = 'center';
+                    badgeEl.style.marginTop = '10px';
+                    logoContainer.appendChild(badgeEl);
+                }
+            }
+            
+            if (badgeEl) {
+                const roleText = role === 'admin' ? '👑 ผู้ดูแลระบบ' : (role === 'hatyai' ? '📍 หาดใหญ่' : '📍 ภูเก็ต');
+                badgeEl.innerHTML = `
+                    <span style="color: #fbbf24; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;">ผู้ใช้งานปัจจุบัน</span>
+                    <span>${roleText}</span>
+                `;
+            }
+        }
+
         // ✅ ซ่อน loader ถ้าโหลดเสร็จภายใน 10 วินาที
         setTimeout(() => {
             const loader = document.getElementById('page-loader');
@@ -2848,8 +3055,11 @@
                 signer.value = (currentStation === 'hatyai') ? 'wan' : 'nana';
             }
 
-            // ✅ ดึงข้อมูลแดชบอร์ดให้ทันทีเมื่อเปิดหน้าเว็บ
-            loadFleetData();
+            // ✅ ดึงข้อมูลแดชบอร์ดให้ทันทีเมื่อเปิดหน้าเว็บถ้าเข้าสู่ระบบแล้ว
+            const role = localStorage.getItem('userRole');
+            if (role) {
+                loadFleetData();
+            }
         });
 
         function updateLockTimers() {
@@ -2942,6 +3152,13 @@
         }
 
         function switchStation(s, autoLoad = false) {
+            const savedRole = localStorage.getItem('userRole');
+            
+            // ✅ อนุญาตให้ทุกคนบันทึกสถานีล่าสุดได้
+            if (savedRole === 'admin') {
+                localStorage.setItem('lastStation', s);
+            }
+
             currentStation = s;
             // ✅ เปลี่ยนธีมสีตามสถานีที่เลือก
             document.body.className = s + '-theme';
@@ -3623,6 +3840,13 @@
         async function quickLockBooking() {
             if (selectedSeats.length === 0) return;
 
+            // ✅ บังคับเปิด Flag จองข้ามฝั่งอัตโนมัติหากสาขาปัจจุบันไม่ตรงกับสาขาที่พนักงานล็อกอินอยู่
+            const savedRole = localStorage.getItem('userRole');
+            const savedBranch = localStorage.getItem('userBranch');
+            if (savedRole && savedRole !== 'admin' && savedBranch && savedBranch !== currentStation) {
+                isPhuketBooking = true;
+            }
+
             const { value: formValues } = await Swal.fire({
                 title: '🔒 ล็อคที่นั่ง (ถาวร)',
                 html:
@@ -3699,6 +3923,13 @@
         function openBookingModal(sId, isEdit = false, forcedTicketId = null, seatListOverride = null) {
             try {
                 console.log('🔄 openBookingModal called:', { sId, isEdit, forcedTicketId, seatListOverride });
+
+                // ✅ บังคับเปิด Flag จองข้ามฝั่งอัตโนมัติหากเป็นรายการจองใหม่โดยพนักงานที่เปิดดูหน้าของอีกสาขาอยู่
+                const savedRole = localStorage.getItem('userRole');
+                const savedBranch = localStorage.getItem('userBranch');
+                if (!isEdit && savedRole && savedRole !== 'admin' && savedBranch && savedBranch !== currentStation) {
+                    isPhuketBooking = true;
+                }
 
                 // ✅ รีเซ็ต flag การพิมพ์ราคาเองเมื่อเปิด Modal ใหม่
                 hasManuallyEditedPrice = false;

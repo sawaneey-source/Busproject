@@ -2445,3 +2445,35 @@ function cancelCargoBooking(travelDate, origin, timeSlot, slotId) {
     return { success: false, error: err.toString() };
   }
 }
+
+/**
+ * ตรวจสอบความถูกต้องของรหัส PIN เพื่อเข้าใช้งานระบบ
+ */
+function verifyLoginPin(role, pin) {
+  try {
+    if (!pin) {
+      return { success: false, error: 'กรุณากรอกรหัส PIN' };
+    }
+    
+    // Admin PIN สามารถเข้าสู่ระบบได้ในทุกสิทธิ์ (Bypass)
+    if (pin === ADMIN_PIN) {
+      return { 
+        success: true, 
+        role: role, 
+        branch: role 
+      };
+    }
+    
+    if (role === 'admin' && pin === ADMIN_PIN) {
+      return { success: true, role: 'admin', branch: 'admin' };
+    } else if (role === 'hatyai' && pin === PIN_HATYAI) {
+      return { success: true, role: 'hatyai', branch: 'hatyai' };
+    } else if (role === 'phuket' && pin === PIN_PHUKET) {
+      return { success: true, role: 'phuket', branch: 'phuket' };
+    }
+    
+    return { success: false, error: 'รหัสผ่าน PIN ไม่ถูกต้องสำหรับตำแหน่งที่เลือก' };
+  } catch (err) {
+    return { success: false, error: err.toString() };
+  }
+}
